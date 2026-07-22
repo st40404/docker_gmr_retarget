@@ -35,11 +35,39 @@ Examples:
   # 單檔
   retarget_lafan1.sh --bvh_file /root/work/data/lafan1/walk1_subject1.bvh
 
+  # 強制重跑已存在的 PKL
+  retarget_lafan1.sh --bvh_file .../walk3_subject4.bvh --override
+
   # 之後換成自己的機器人（需先在 GMR 註冊 robot name）
   RETARGET_ROBOT=my_robot retarget_lafan1.sh
-  # 或
-  retarget_lafan1.sh --robot my_robot
 EOF
+}
+
+pkl_to_csv_one() {
+  local pkl_path="$1"
+  local csv_out="$2"
+  python - <<PY
+import pickle, os
+import numpy as np
+
+pkl_path = ${pkl_path@Q}
+csv_out = ${csv_out@Q}
+with open(pkl_path, "rb") as f:
+    motion_data = pickle.load(f)
+dof_pos = motion_data["dof_pos"]
+frame_rate = motion_data["fps"]
+motion = np.zeros((dof_pos.shape[0], dof_pos.shape[1] + 7), dtype=np.float32)
+motion[:, :3] = motion_data["root_pos"]
+motion[:, 3:7] = motion_data["root_rot"]
+motion[:, 7:] = dof_pos
+if frame_rate > 30:
+    downsample_factor = frame_rate / 30.0
+    indices = np.arange(0, motion.shape[0], downsample_factor).astype(int)
+    motion = motion[indices]
+os.makedirs(os.path.dirname(csv_out) or ".", exist_ok=True)
+np.savetxt(csv_out, motion, delimiter=",")
+print(f"Saved to {csv_out}  shape={motion.shape}")
+PY
 }
 
 while [[ $# -gt 0 ]]; do
@@ -91,21 +119,32 @@ if [[ -n "${SINGLE_FILE}" ]]; then
   base="$(basename "${SINGLE_FILE}" .bvh)"
   pkl_path="${TGT_FOLDER}/${base}.pkl"
   echo "[retarget] single: ${SINGLE_FILE} → ${pkl_path} (robot=${ROBOT})"
-  # Dataset script is headless; for a single file we still prefer it over the
-  # viewer-based bvh_to_robot.py so this works without DISPLAY.
-  tmp_src="$(mktemp -d /tmp/gmr_bvh_XXXXXX)"
-  ln -s "$(realpath "${SINGLE_FILE}")" "${tmp_src}/${base}.bvh"
-  EXTRA=()
-  if [[ "${OVERRIDE}" -eq 1 ]]; then
-    EXTRA+=(--override)
+
+  if [[ -f "${pkl_path}" && "${OVERRIDE}" -eq 0 ]]; then
+    echo "[retarget] PKL 已存在，跳過 retarget（若要重算請加 --override）: ${pkl_path}"
+  else
+    tmp_src="$(mktemp -d /tmp/gmr_bvh_XXXXXX)"
+    ln -s "$(realpath "${SINGLE_FILE}")" "${tmp_src}/${base}.bvh"
+    EXTRA=()
+    if [[ "${OVERRIDE}" -eq 1 ]]; then
+      EXTRA+=(--override)
+    fi
+    python scripts/bvh_to_robot_dataset.py \
+      --src_folder "${tmp_src}" \
+      --tgt_folder "${TGT_FOLDER}" \
+      --robot "${ROBOT}" \
+      --target_fps "${TARGET_FPS}" \
+      "${EXTRA[@]}"
+    rm -rf "${tmp_src}"
   fi
-  python scripts/bvh_to_robot_dataset.py \
-    --src_folder "${tmp_src}" \
-    --tgt_folder "${TGT_FOLDER}" \
-    --robot "${ROBOT}" \
-    --target_fps "${TARGET_FPS}" \
-    "${EXTRA[@]}"
-  rm -rf "${tmp_src}"
+
+  if [[ ! -f "${pkl_path}" ]]; then
+    echo "[retarget] ERROR: expected PKL missing: ${pkl_path}" >&2
+    exit 1
+  fi
+
+  echo "[retarget] converting PKL → CSV (only ${CSV_DIR})"
+  pkl_to_csv_one "${pkl_path}" "${CSV_DIR}/${base}.csv"
 else
   echo "[retarget] batch: ${SRC_FOLDER} → ${TGT_FOLDER} (robot=${ROBOT})"
   EXTRA=()
@@ -118,19 +157,20 @@ else
     --robot "${ROBOT}" \
     --target_fps "${TARGET_FPS}" \
     "${EXTRA[@]}"
+
+  echo "[retarget] converting all PKL → CSV under ${CSV_DIR}"
+  # Write directly to motions/<robot>/；不保留 pkl/.../csv 重複副本
+  find "${TGT_FOLDER}" -maxdepth 1 -type f -name '*.pkl' -print0 \
+    | while IFS= read -r -d '' pkl; do
+        base="$(basename "${pkl}" .pkl)"
+        pkl_to_csv_one "${pkl}" "${CSV_DIR}/${base}.csv"
+      done
 fi
 
-echo "[retarget] converting PKL → CSV under ${CSV_DIR}"
-# batch_gmr_pkl_to_csv writes to <folder>/csv/; we stage then copy flat into motions/<robot>/
-python scripts/batch_gmr_pkl_to_csv.py --folder "${TGT_FOLDER}"
-
-# Flatten / sync CSV next to BeyondMimic-friendly layout: motions/<robot>/*.csv
+# 清掉舊版腳本留下的中間 csv 目錄（若存在）
 if [[ -d "${TGT_FOLDER}/csv" ]]; then
-  # Handle nested relative paths from dataset walk
-  find "${TGT_FOLDER}/csv" -type f -name '*.csv' -print0 \
-    | while IFS= read -r -d '' csv; do
-        cp -f "${csv}" "${CSV_DIR}/$(basename "${csv}")"
-      done
+  echo "[retarget] removing duplicate intermediate dir: ${TGT_FOLDER}/csv"
+  rm -rf "${TGT_FOLDER}/csv"
 fi
 
 echo "[retarget] done"

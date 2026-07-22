@@ -24,8 +24,8 @@ retarget_ws/src/
 ├── ubisoft-laforge-animation-dataset-master/
 │   └── lafan1/lafan1/      # 原生 .bvh（77 條）
 └── motions/
-    ├── pkl/<robot>/        # GMR 中間產物 .pkl
-    └── <robot>/*.csv       # BeyondMimic 用 CSV（例：motions/g1/*.csv）
+    ├── pkl/<robot>/        # GMR 中間產物 .pkl（只有 pkl，沒有 csv）
+    └── g1/*.csv            # 最終給 BeyondMimic 的 CSV（unitree_g1 → g1/）
 ```
 
 容器內對應：
