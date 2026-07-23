@@ -143,9 +143,29 @@ RETARGET_ROBOT=my_robot ./run.sh retarget
 gmr-retarget --robot my_robot
 ```
 
+### Unitree G1 模型來源（已切到 robot_description）
+
+`unitree_g1` 預設使用：
+
+`src/robot_description/unitree_g1_description/xml/g1_29dof.xml`
+
+（GMR 走 MuJoCo MJCF，不是 raw URDF。）
+
+切回 GMR 內建 mocap XML：
+
+```bash
+GMR_G1_MODEL=builtin gmr-retarget --bvh_file ...
+```
+
+或指定任意 XML：
+
+```bash
+GMR_G1_XML=/path/to/model.xml gmr-retarget --bvh_file ...
+```
+
 輸出會進 `motions/pkl/my_robot/` 與 `motions/my_robot/*.csv`。
 
-目前 GMR 內建、且 BeyondMimic G1 任務相容的是 **`unitree_g1`（29 DoF）**；不要用 `unitree_g1_with_hands`（43 DoF）。
+目前 BeyondMimic G1 任務相容的是 **`unitree_g1`（29 DoF）**；不要用 `unitree_g1_with_hands`（43 DoF）。
 
 ## 常用指令對照
 
@@ -199,7 +219,84 @@ python scripts/batch_gmr_pkl_to_csv.py \
 
 ## 注意事項
 
-* `bvh_to_robot_dataset.py` 的 FK 預設用 `cuda:0`，請確保 `./run.sh` 有 `--gpus all`。
+* `bvh_to_robot_dataset.py` 的 FK：若 GPU 架構不被目前 PyTorch 支援（例如 RTX 50 系列 sm_120），會自動改用 CPU；有相容 CUDA 時仍優先用 GPU。
 * LAFAN1 授權為 CC BY-NC-ND，使用請遵守原始授權。
 * 離開容器後若仍佔名，可：`docker stop gmr-retarget`
 * 單獨 `docker exec` 不會走 entrypoint，需手動：`/root/work/src/docker/setup_gmr.sh`
+
+---
+
+## 本專案新增／修改功能（相對上游）
+
+以下為本工作區相對於官方 GMR / 一般流程的客製內容，方便之後維護與交接。
+
+### 1. Retarget 專用 Docker（`src/docker/`）
+
+- 輕量映像 `gmr-retarget`（CUDA + PyTorch cu128 + MuJoCo / mink），**不含** Isaac Sim / BeyondMimic。
+- 使用方式對齊 `isaac_sim_ws`：`./build.sh`、`./run.sh`、entrypoint 自動 `setup_gmr.sh`。
+- 掛載整個 `src/`，並把本機 LAFAN1 BVH 掛到容器 `/root/work/data/lafan1`。
+- 便捷指令：
+  - `gmr-verify`：檢查 Python / torch / mujoco / GMR import
+  - `gmr-retarget`：一鍵 BVH → PKL → CSV
+  - `gmr-setup`：重新 `pip install -e GMR`
+
+### 2. 一鍵腳本 `retarget_lafan1.sh`
+
+管線：
+
+```text
+LAFAN1 .bvh → GMR retarget → .pkl → .csv（BeyondMimic 格式）
+```
+
+- 預設機器人：`unitree_g1`（可用 `--robot` 或 `RETARGET_ROBOT` 覆寫）。
+- **單檔模式**（`--bvh_file`）只轉換該條 motion 的 CSV，不會掃整個 PKL 資料夾。
+- **批次模式**會處理整個 BVH 目錄。
+- PKL 已存在時預設跳過；加 `--override` 才重算。
+- CSV **只輸出到** `motions/g1/`（`unitree_g1`）或 `motions/<robot>/`；不再保留 `pkl/.../csv` 重複副本。
+- 主機也可：`./run.sh retarget --bvh_file ...`
+
+### 3. G1 模型改走 `robot_description`（`GMR/.../params.py`）
+
+- `unitree_g1` 預設載入：
+
+  `src/robot_description/unitree_g1_description/xml/g1_29dof.xml`
+
+  （MuJoCo MJCF；非 raw URDF。）
+- 環境變數切換：
+  - `GMR_G1_MODEL=robot_description`（預設）
+  - `GMR_G1_MODEL=builtin` → 改回 GMR 內建 `g1_mocap_29dof.xml`
+  - `GMR_G1_XML=/path/to/model.xml` → 指定任意模型
+
+### 4. 上游 GMR 腳本修正（`GMR/scripts/bvh_to_robot_dataset.py`）
+
+- 匯入改為 `load_bvh_file`（舊名 `load_lafan1_file` 已不存在）。
+- `src_human` 改為 `bvh_lafan1`（對應 `ik_configs/bvh_lafan1_to_g1.json`）。
+- FK 裝置：偵測 GPU 架構；不支援時自動 fallback 到 CPU（避免 RTX 5060 + 舊 PyTorch wheel 報 `no kernel image`）。
+
+### 5. 目錄約定
+
+```text
+src/
+├── docker/                          # 本 Docker 與腳本
+├── GMR/                             # 上游 GMR（含上述小修）
+├── robot_description/               # 自有／公司機器人模型（含 G1）
+├── ubisoft-laforge-animation-dataset-master/lafan1/lafan1/  # 原生 BVH
+└── motions/
+    ├── pkl/<robot>/*.pkl            # GMR 中間產物
+    └── g1/*.csv                     # 給 BeyondMimic 的最終 CSV
+```
+
+### 6. 接到 BeyondMimic
+
+產出的 CSV 為 36 欄（root xyz + quat xyzw + 29 DoF）、30 FPS，可直接在 Isaac / BeyondMimic 環境執行：
+
+```bash
+./isaaclab.sh -p .../csv_to_npz.py \
+  --input_file .../motions/g1/<name>.csv \
+  --input_fps 30 \
+  --output_name <name>_gmr \
+  --output_fps 50 \
+  --headless
+```
+
+再以 `replay_npz.py` 驗證後，用 `Tracking-Flat-G1-v0` 訓練。
