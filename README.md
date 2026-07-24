@@ -88,6 +88,19 @@ RUN_ONE=1 gmr-verify
 
 ### Step 4：Retarget（BVH → PKL → CSV）
 
+**Unitree G1（預設）：**
+
+```bash
+gmr-retarget --bvh_file /root/work/data/lafan1/walk1_subject1.bvh --override
+```
+
+**Ti5 T170：**
+
+```bash
+gmr-retarget --robot ti5_t170 \
+  --bvh_file /root/work/data/lafan1/walk1_subject1.bvh --override
+```
+
 **整包 LAFAN1 → G1 CSV：**
 
 ```bash
@@ -96,23 +109,20 @@ gmr-retarget
 /root/work/src/docker/retarget_lafan1.sh
 ```
 
-**單檔：**
-
-```bash
-gmr-retarget --bvh_file /root/work/data/lafan1/walk1_subject1.bvh
-```
+**單檔說明：** `--bvh_file` 只處理／覆寫**那一條** motion。資料夾裡若還看到其他檔（例如先前的 `walk1_subject1`），是舊產物，不會被這次命令重算；要清掉請手動 `rm`。
 
 **主機一鍵（不進互動 Shell）：**
 
 ```bash
 ./run.sh retarget --bvh_file /root/work/data/lafan1/walk1_subject1.bvh
-./run.sh retarget   # 整包
+./run.sh retarget --robot ti5_t170 --bvh_file /root/work/data/lafan1/walk3_subject4.bvh --override
+./run.sh retarget   # 整包（預設 G1）
 ```
 
 輸出：
 
-* PKL：`src/motions/pkl/unitree_g1/*.pkl`
-* CSV：`src/motions/g1/*.csv`（`unitree_g1` 自動對齊 BeyondMimic 慣用目錄名；其他 robot 則為 `motions/<robot>/`）
+* G1 PKL：`src/motions/pkl/unitree_g1/*.pkl`；CSV：`src/motions/g1/*.csv`
+* Ti5 PKL：`src/motions/pkl/ti5_t170/*.pkl`；CSV：`src/motions/ti5_t170/*.csv`（39 欄 = 3+4+32）
 
 ### Step 5：接到 BeyondMimic
 
@@ -300,3 +310,62 @@ src/
 ```
 
 再以 `replay_npz.py` 驗證後，用 `Tracking-Flat-G1-v0` 訓練。
+
+### 7. Ti5 T170 接入 GMR（`ti5_t170`）
+
+已把 `robot_description` 的 Ti5 T170（無靈巧手）接到 GMR，路徑與 G1 平行。
+
+**模型／設定：**
+
+| 項目 | 路徑 |
+|------|------|
+| MJCF（含 freejoint + actuators） | `robot_description/ti5_t170_description/xml/ti5_t170_mocap.xml` |
+| URDF→MJCF 轉換腳本 | `convert2mjcf/scripts/urdf_to_mjcf.py`（通用；輸入任意 URDF） |
+| IK config | `GMR/general_motion_retargeting/ik_configs/bvh_lafan1_to_ti5_t170.json` |
+| robot 名稱 | `ti5_t170`（`params.py` 已註冊） |
+| root body | `BASE_S` |
+
+重新產生 MJCF（通用工具，不綁單一 description）：
+
+```bash
+# 容器內 — 只要給 URDF 路徑
+python /root/work/src/convert2mjcf/scripts/urdf_to_mjcf.py \
+  --urdf /root/work/src/robot_description/ti5_t170_description/usd/T170-V2.1-A0.urdf \
+  --out  /root/work/src/robot_description/ti5_t170_description/xml/ti5_t170_mocap.xml \
+  --root_link BASE_S
+```
+
+可選：`--mesh_dir`、省略 `--out`（預設寫到 `<pkg>/xml/<urdf名>_mocap.xml`）、`--no-floor`。
+過大的 STL 會自動 decimate 並寫成 `*_mocap.STL`。
+
+**Retarget：**
+
+```bash
+gmr-retarget --robot ti5_t170 \
+  --bvh_file /root/work/data/lafan1/walk1_subject1.bvh --override
+```
+
+輸出：
+- PKL：`motions/pkl/ti5_t170/*.pkl`
+- CSV：`motions/ti5_t170/*.csv`
+
+**CSV 格式（與 G1 不同）：**
+
+- 欄數：**39** = root xyz(3) + quat xyzw(4) + **32** DoF
+- FPS：30
+- DoF 順序（`qpos[7:]` / actuator 順序）：
+
+```text
+L_HIP_P, L_HIP_R, L_HIP_Y, L_KNEE_P, L_ANKLE_P, L_ANKLE_R,
+R_HIP_P, R_HIP_R, R_HIP_Y, R_KNEE_P, R_ANKLE_P, R_ANKLE_R,
+WAIST_Y, WAIST_R, WAIST_P,
+L_SHOULDER_P, L_SHOULDER_R, L_SHOULDER_Y, L_ELBOW_Y, L_WRIST_P, L_WRIST_Y, L_WRIST_R,
+R_SHOULDER_P, R_SHOULDER_R, R_SHOULDER_Y, R_ELBOW_Y, R_WRIST_P, R_WRIST_Y, R_WRIST_R,
+NECK_Y, NECK_P, NECK_R
+```
+
+**注意：**
+
+- **不能**直接丟進 BeyondMimic `Tracking-Flat-G1-v0`（那是 G1 29-DoF）。
+- IK 權重／quat offset 初版沿用 G1 結構對到 Ti5 body；品質需再以 `bvh_to_robot.py` 可視化微調。
+- 頸部目前未在 IK table 追蹤（維持預設角）。

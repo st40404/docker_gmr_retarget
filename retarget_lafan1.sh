@@ -32,11 +32,12 @@ Examples:
   # 整包 LAFAN1 → G1 CSV
   retarget_lafan1.sh
 
-  # 單檔
-  retarget_lafan1.sh --bvh_file /root/work/data/lafan1/walk1_subject1.bvh
+  # 單檔 G1
+  retarget_lafan1.sh --bvh_file /root/work/data/lafan1/walk1_subject1.bvh --override
 
-  # 強制重跑已存在的 PKL
-  retarget_lafan1.sh --bvh_file .../walk3_subject4.bvh --override
+  # 單檔 Ti5 T170
+  retarget_lafan1.sh --robot ti5_t170 \
+    --bvh_file /root/work/data/lafan1/walk3_subject4.bvh --override
 
   # 之後換成自己的機器人（需先在 GMR 註冊 robot name）
   RETARGET_ROBOT=my_robot retarget_lafan1.sh
@@ -143,8 +144,10 @@ if [[ -n "${SINGLE_FILE}" ]]; then
     exit 1
   fi
 
-  echo "[retarget] converting PKL → CSV (only ${CSV_DIR})"
+  echo "[retarget] converting PKL → CSV (only this file → ${CSV_DIR}/${base}.csv)"
   pkl_to_csv_one "${pkl_path}" "${CSV_DIR}/${base}.csv"
+  echo "[retarget] 本次只更新: ${base}.pkl / ${base}.csv"
+  echo "[retarget] 同目錄其他檔案是先前跑的結果，不會被這次 --bvh_file 覆寫"
 else
   echo "[retarget] batch: ${SRC_FOLDER} → ${TGT_FOLDER} (robot=${ROBOT})"
   EXTRA=()
