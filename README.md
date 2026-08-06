@@ -313,32 +313,33 @@ src/
 
 ### 7. Ti5 T170 接入 GMR（`ti5_t170`）
 
-已把 `robot_description` 的 Ti5 T170（無靈巧手）接到 GMR，路徑與 G1 平行。
+已把 `robot_description` 的 Ti5 T170（**無靈巧手、t_pose**）接到 GMR，路徑與 G1 平行。GMR 目前只註冊無手 t_pose。
 
 **模型／設定：**
 
 | 項目 | 路徑 |
 |------|------|
-| MJCF（含 freejoint + actuators） | `robot_description/ti5_t170_description/xml/ti5_t170_mocap.xml` |
+| URDF | `robot_description/ti5_t170_description/usd/T170-V2.1-A0_t_pose.urdf` |
+| MJCF（GMR 預設） | `robot_description/ti5_t170_description/xml/T170-V2.1-A0_t_pose.xml` |
 | URDF→MJCF 轉換腳本 | `convert2mjcf/scripts/urdf_to_mjcf.py`（通用；輸入任意 URDF） |
 | IK config | `GMR/general_motion_retargeting/ik_configs/bvh_lafan1_to_ti5_t170.json` |
 | robot 名稱 | `ti5_t170`（`params.py` 已註冊） |
 | root body | `BASE_S` |
 
-重新產生 MJCF（通用工具，不綁單一 description）：
+重新產生 MJCF：
 
 ```bash
-# 容器內 — 只要給 URDF 路徑
+# 容器內
 python /root/work/src/convert2mjcf/scripts/urdf_to_mjcf.py \
-  --urdf /root/work/src/robot_description/ti5_t170_description/usd/T170-V2.1-A0.urdf \
-  --out  /root/work/src/robot_description/ti5_t170_description/xml/ti5_t170_mocap.xml \
+  --urdf /root/work/src/robot_description/ti5_t170_description/usd/T170-V2.1-A0_t_pose.urdf \
+  --out  /root/work/src/robot_description/ti5_t170_description/xml/T170-V2.1-A0_t_pose.xml \
   --root_link BASE_S
 ```
 
 可選：`--mesh_dir`、省略 `--out`（預設寫到 `<pkg>/xml/<urdf名>_mocap.xml`）、`--no-floor`。
 過大的 STL 會自動 decimate 並寫成 `*_mocap.STL`。
 
-**Retarget：**
+**Retarget（BVH → CSV）：**
 
 ```bash
 gmr-retarget --robot ti5_t170 \
@@ -351,7 +352,7 @@ gmr-retarget --robot ti5_t170 \
 
 **CSV 格式（與 G1 不同）：**
 
-- 欄數：**39** = root xyz(3) + quat xyzw(4) + **32** DoF
+- 欄數：**39** = root xyz(3) + quat xyzw(4) + **32** DoF（無靈巧手）
 - FPS：30
 - DoF 順序（`qpos[7:]` / actuator 順序）：
 
@@ -366,6 +367,7 @@ NECK_Y, NECK_P, NECK_R
 
 **注意：**
 
+- GMR `ti5_t170` 綁定**無手 t_pose** MJCF；q_pose／靈巧手尚未另註冊。
 - **不能**直接丟進 BeyondMimic `Tracking-Flat-G1-v0`（那是 G1 29-DoF）。
 - IK 權重／quat offset 初版沿用 G1 結構對到 Ti5 body；品質需再以 `bvh_to_robot.py` 可視化微調。
 - 頸部目前未在 IK table 追蹤（維持預設角）。
